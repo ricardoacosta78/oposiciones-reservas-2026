@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ricardo Acosta Oposiciones 2026 - Reservas</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #f8fafc; }
+        .header { background: #1e40af; color: white; padding: 2rem; text-align: center; }
+        .header h1 { margin-bottom: 0.5rem; }
+        .container { max-width: 1200px; margin: 2rem auto; padding: 0 1rem; }
+        .calendar { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 1rem; margin: 2rem 0; }
+        .day-card { background: white; border: 2px solid #e2e8f0; border-radius: 8px; padding: 1rem; cursor: pointer; transition: all 0.3s; }
+        .day-card:hover { transform: translateY(-5px); box-shadow: 0 4px 12px rgba(0,0,0,0.1); }
+        .day-card.disabled { opacity: 0.4; cursor: not-allowed; }
+        .day-num { font-size: 2rem; font-weight: bold; color: #1e40af; }
+        .slots { margin-top: 0.5rem; font-size: 0.9rem; color: #64748b; }
+        .modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 1000; }
+        .modal-content { background: white; margin: 5% auto; padding: 2rem; max-width: 600px; border-radius: 12px; }
+        .modal-close { float: right; font-size: 2rem; cursor: pointer; }
+        .form-group { margin: 1rem 0; }
+        .form-group label { display: block; margin-bottom: 0.5rem; font-weight: 600; }
+        .form-group input, .form-group select { width: 100%; padding: 0.75rem; border: 1px solid #e2e8f0; border-radius: 6px; }
+        .btn { padding: 0.75rem 1.5rem; border: none; border-radius: 6px; cursor: pointer; font-size: 1rem; transition: all 0.3s; }
+        .btn-primary { background: #1e40af; color: white; }
+        .btn-danger { background: #dc2626; color: white; }
+        .reservations { margin-top: 1rem; }
+        .reservation-item { background: #f1f5f9; padding: 0.75rem; margin: 0.5rem 0; border-radius: 6px; display: flex; justify-content: space-between; align-items: center; }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>Ricardo Acosta Oposiciones 2026</h1>
+        <p>Cuerpo de Maestros de Primaria</p>
+        <p>Reserva tu día y hora de exposición</p>
+    </div>
+    <div class="container">
+        <h2>Mayo 2026</h2>
+        <div class="calendar" id="calendar-mayo"></div>
+        <h2>Junio 2026</h2>
+        <div class="calendar" id="calendar-junio"></div>
+    </div>
+
+    <div class="modal" id="modal">
+        <div class="modal-content">
+            <span class="modal-close" onclick="closeModal()">&times;</span>
+            <h2 id="modal-title">Reservar hora</h2>
+            <div class="form-group">
+                <label>Nombre*</label>
+                <input type="text" id="nombre" required>
+            </div>
+            <div class="form-group">
+                <label>Apellidos*</label>
+                <input type="text" id="apellidos" required>
+            </div>
+            <div class="form-group">
+                <label>Correo electrónico*</label>
+                <input type="email" id="email" required>
+            </div>
+            <div class="form-group">
+                <label>Hora*</label>
+                <select id="hora" required></select>
+            </div>
+            <button class="btn btn-primary" onclick="saveReservation()">Guardar reserva</button>
+            <div class="reservations" id="reservations"></div>
+        </div>
+    </div>
+
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+    <script>
+        const firebaseConfig = {
+            apiKey: "AIzaSyDgfeu0QYZ-mu0YqqQImOvpI8qKEwKRBVY",
+            authDomain: "oposiciones-reservas-2026.firebaseapp.com",
+            projectId: "oposiciones-reservas-2026",
+            storageBucket: "oposiciones-reservas-2026.firebasestorage.app",
+            messagingSenderId: "164083382606",
+            appId: "1:164083382606:web:5263cd400c5409f31bc61f"
+        };
+        firebase.initializeApp(firebaseConfig);
+        const db = firebase.firestore();
+
+        const allowedDates = [
+            {month: 4, day: 13}, {month: 4, day: 14}, {month: 4, day: 20}, {month: 4, day: 21}, {month: 4, day: 27}, {month: 4, day: 28},
+            {month: 5, day: 3}, {month: 5, day: 4}, {month: 5, day: 10}, {month: 5, day: 11}, {month: 5, day: 17}, {month: 5, day: 18}
+        ];
+        const hours = ['16:00', '16:15', '16:30', '16:45'];
+
+        let selectedDate = null;
+        let reservations = {};
+
+        function isAllowed(month, day) {
+            return allowedDates.some(d => d.month === month && d.day === day);
+        }
+
+        async function loadReservations() {
+            const snapshot = await db.collection('reservas').get();
+            reservations = {};
+            snapshot.forEach(doc => {
+                const data = doc.data();
+                const key = `${data.fecha}-${data.hora}`;
+                reservations[key] = {...data, id: doc.id};
+            });
+            renderCalendars();
+        }
+
+        function renderCalendars() {
+            renderMonth(4, 'calendar-mayo');
+            renderMonth(5, 'calendar-junio');
+        }
+
+        function renderMonth(month, elementId) {
+            const container = document.getElementById(elementId);
+            container.innerHTML = '';
+            const days = month === 4 ? 31 : 30;
+            for (let day = 1; day <= days; day++) {
+                if (isAllowed(month, day)) {
+                    const date = `2026-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+                    const count = hours.filter(h => reservations[`${date}-${h}`]).length;
+                    const card = document.createElement('div');
+                    card.className = count >= 4 ? 'day-card disabled' : 'day-card';
+                    card.innerHTML = `<div class="day-num">${day}</div><div class="slots">${count}/4 plazas</div>`;
+                    if (count < 4) {
+                        card.onclick = () => openModal(date);
+                    }
+                    container.appendChild(card);
+                }
+            }
+        }
+
+        function openModal(date) {
+            selectedDate = date;
+            document.getElementById('modal').style.display = 'block';
+            document.getElementById('modal-title').textContent = `Reservar para ${date}`;
+            const horaSelect = document.getElementById('hora');
+            horaSelect.innerHTML = hours.map(h => {
+                const key = `${date}-${h}`;
+                const reserved = reservations[key];
+                return reserved ? '' : `<option value="${h}">${h}</option>`;
+            }).join('');
+            loadDayReservations();
+        }
+
+        function closeModal() {
+            document.getElementById('modal').style.display = 'none';
+        }
+
+        async function loadDayReservations() {
+            const container = document.getElementById('reservations');
+            const dayRes = Object.values(reservations).filter(r => r.fecha === selectedDate);
+            container.innerHTML = '<h3>Reservas del día:</h3>' + dayRes.map(r => `
+                <div class="reservation-item">
+                    <div>${r.nombre} ${r.apellidos} - ${r.hora}</div>
+                    <button class="btn btn-danger" onclick="deleteReservation('${r.id}', '${r.email}')">Cancelar</button>
+                </div>
+            `).join('');
+        }
+
+        async function saveReservation() {
+            const nombre = document.getElementById('nombre').value;
+            const apellidos = document.getElementById('apellidos').value;
+            const email = document.getElementById('email').value;
+            const hora = document.getElementById('hora').value;
+            if (!nombre || !apellidos || !email || !hora) return alert('Completa todos los campos');
+            await db.collection('reservas').add({fecha: selectedDate, hora, nombre, apellidos, email, timestamp: new Date()});
+            alert('Reserva guardada');
+            closeModal();
+            loadReservations();
+        }
+
+        async function deleteReservation(id, reqEmail) {
+            const email = prompt('Introduce tu correo para confirmar cancelación:');
+            if (email === reqEmail) {
+                await db.collection('reservas').doc(id).delete();
+                alert('Reserva cancelada');
+                loadReservations();
+                loadDayReservations();
+            } else {
+                alert('Correo incorrecto');
+            }
+        }
+
+        loadReservations();
+    </script>
+</body>
+</html>
